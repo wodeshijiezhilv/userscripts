@@ -1,8 +1,9 @@
-﻿// ==UserScript==
-// @name         YouTube 妞嶅叆骞垮憡璺宠繃锛圠LM 鐗堬級
+// ==UserScript==
+// @name         YouTube 植入广告跳过（LLM 版）
 // @namespace    https://github.com/Warma10032/VideoAdGuard-inspired
 // @version      0.5.1
-// @description  鎵撳紑瑙嗛鑷姩鍒嗘瀽锛氳鍙?YouTube / B绔欏瓧骞曪紝鐢ㄥぇ璇█妯″瀷锛堥粯璁ゆ櫤璋?GLM-4.5-Flash 鍏嶈垂妯″瀷锛夎瘑鍒棰戝唴妞嶅叆/鍙ｆ挱骞垮憡骞惰嚜鍔ㄨ烦杩囥€傛敮鎸佸渚涘簲鍟嗘晠闅滆浆绉?/ 杞锛孉PI Key 鍙繚瀛樺湪鏈湴鑴氭湰鐚瓨鍌ㄤ腑銆?// @author       wodeshijiezhilv
+// @description  打开视频自动分析：读取 YouTube / B站字幕，用大语言模型（默认智谱 GLM-4.5-Flash 免费模型）识别视频内植入/口播广告并自动跳过。支持多供应商故障转移 / 轮询，API Key 只保存在本地脚本猫存储中。
+// @author       wodeshijiezhilv
 // @match        https://www.youtube.com/watch*
 // @match        https://www.bilibili.com/video/*
 // @run-at       document-start
@@ -40,7 +41,8 @@
     get model() { return GM_getValue('model', DEFAULTS.model); },
     get autoSkip() { return GM_getValue('autoSkip', DEFAULTS.autoSkip); },
     get minConfidence() { return GM_getValue('minConfidence', DEFAULTS.minConfidence); },
-    // 'failover' = 鎸夐『搴忎紭鍏堢敤绗竴涓紝鎶ラ敊鎵嶅垏锛?roundrobin' = 姣忎釜瑙嗛杞崲璧峰渚涘簲鍟?    get providerMode() { return GM_getValue('providerMode', 'failover'); },
+    // 'failover' = 按顺序优先用第一个，报错才切；'roundrobin' = 每个视频轮换起始供应商
+    get providerMode() { return GM_getValue('providerMode', 'failover'); },
   };
 
   // ---------- multi-provider config ----------
@@ -51,7 +53,7 @@
     p = p || {};
     return {
       id: String(p.id || ('legacy' + i)),
-      name: String(p.name || ('渚涘簲鍟?' + (i + 1))),
+      name: String(p.name || ('供应商 ' + (i + 1))),
       baseUrl: String(p.baseUrl || '').replace(/\/+$/, ''),
       model: String(p.model || ''),
       apiKey: String(p.apiKey || ''),
@@ -68,7 +70,7 @@
     } catch (e) { /* fall through to legacy migration */ }
     // Migrate the pre-v0.5 single-provider settings.
     return [normalizeProvider({
-      id: 'legacy0', name: '鏅鸿氨', baseUrl: cfg.baseUrl, model: cfg.model, apiKey: cfg.apiKey, enabled: true,
+      id: 'legacy0', name: '智谱', baseUrl: cfg.baseUrl, model: cfg.model, apiKey: cfg.apiKey, enabled: true,
     }, 0)];
   }
   function saveProviders(list) {
@@ -86,7 +88,7 @@
   function getEnabledProviders() {
     return getProviders().filter((x) => x.enabled && x.apiKey && x.baseUrl && x.model);
   }
-  function providerLabel(p) { return p.name + '锛? + p.model + '锛?; }
+  function providerLabel(p) { return p.name + '（' + p.model + '）'; }
 
   // Cooldowns: a failed provider is skipped for a while instead of being
   // retried on every video (429 especially). Saving settings clears them.
@@ -190,8 +192,8 @@
         timeout: opts.timeout || 120000,
         anonymous: false,
         onload: (r) => resolve(r),
-        onerror: (e) => reject(new Error('缃戠粶璇锋眰澶辫触')),
-        ontimeout: () => reject(new Error('璇锋眰瓒呮椂')),
+        onerror: (e) => reject(new Error('网络请求失败')),
+        ontimeout: () => reject(new Error('请求超时')),
       });
     });
   }
@@ -206,11 +208,11 @@
       'background:rgba(15,15,15,.88);color:#fff;padding:6px 10px;border-radius:10px;font-size:13px;' +
       'font-family:system-ui,"Microsoft YaHei",sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     bar.innerHTML =
-      '<span id="ytadguard-status">妞嶅叆骞垮憡妫€娴嬶細绛夊緟涓?/span>' +
-      '<button id="ytadguard-retry" title="娓呴櫎缂撳瓨骞堕噸鏂板垎鏋? style="background:#333;color:#fff;border:0;border-radius:6px;padding:3px 8px;cursor:pointer">閲嶆柊鍒嗘瀽</button>' +
-      '<button id="ytadguard-edit" title="鎵嬪姩璋冩暣骞垮憡璧锋鏃堕棿" style="background:#333;color:#fff;border:0;border-radius:6px;padding:3px 8px;cursor:pointer;display:none">缂栬緫鏃堕棿</button>' +
-      '<button id="ytadguard-export" title="鎶婂瓧骞曞鍑烘垚 Markdown 绗旇锛堝鍒跺埌鍓创鏉垮苟涓嬭浇 .md锛? style="background:#333;color:#fff;border:0;border-radius:6px;padding:3px 8px;cursor:pointer">瀵煎嚭绗旇</button>' +
-      '<button id="ytadguard-settings" title="璁剧疆 API Key / 妯″瀷" style="background:#333;color:#fff;border:0;border-radius:6px;padding:3px 8px;cursor:pointer">璁剧疆</button>';
+      '<span id="ytadguard-status">植入广告检测：等待中</span>' +
+      '<button id="ytadguard-retry" title="清除缓存并重新分析" style="background:#333;color:#fff;border:0;border-radius:6px;padding:3px 8px;cursor:pointer">重新分析</button>' +
+      '<button id="ytadguard-edit" title="手动调整广告起止时间" style="background:#333;color:#fff;border:0;border-radius:6px;padding:3px 8px;cursor:pointer;display:none">编辑时间</button>' +
+      '<button id="ytadguard-export" title="把字幕导出成 Markdown 笔记（复制到剪贴板并下载 .md）" style="background:#333;color:#fff;border:0;border-radius:6px;padding:3px 8px;cursor:pointer">导出笔记</button>' +
+      '<button id="ytadguard-settings" title="设置 API Key / 模型" style="background:#333;color:#fff;border:0;border-radius:6px;padding:3px 8px;cursor:pointer">设置</button>';
     document.body.appendChild(bar);
     document.getElementById('ytadguard-settings').onclick = openSettings;
     document.getElementById('ytadguard-edit').onclick = openEditor;
@@ -244,7 +246,7 @@
     t.appendChild(span);
     if (undoFn) {
       const b = document.createElement('button');
-      b.textContent = '鎾ら攢';
+      b.textContent = '撤销';
       b.style.cssText = 'background:#f5c518;color:#000;border:0;border-radius:6px;padding:3px 10px;cursor:pointer;font-weight:600';
       b.onclick = () => { undoFn(); t.style.display = 'none'; };
       t.appendChild(b);
@@ -255,13 +257,13 @@
   }
 
   const PROVIDER_PRESETS = [
-    { name: '鏅鸿氨', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.5-flash' },
+    { name: '智谱', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.5-flash' },
     { name: 'DeepSeek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' },
-    { name: '纭呭熀娴佸姩', baseUrl: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen3-8B' },
-    { name: '閫氫箟鍗冮棶', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-flash' },
+    { name: '硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen3-8B' },
+    { name: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-flash' },
     { name: 'Moonshot', baseUrl: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
     { name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: '' },
-    { name: '鑷畾涔?, baseUrl: '', model: '' },
+    { name: '自定义', baseUrl: '', model: '' },
   ];
   function escAttr(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
 
@@ -286,51 +288,51 @@
     function providerCard(prov, idx) {
       return '<div class="ytad-provider" data-id="' + escAttr(prov.id) + '" style="border:1px solid #3a3a3a;border-radius:10px;padding:10px;margin-top:10px;background:#161616">' +
         '<div style="display:flex;gap:6px;align-items:center">' +
-        '<strong style="flex:1">渚涘簲鍟?' + (idx + 1) + (idx === 0 ? '锛堜紭鍏堬級' : '') + '</strong>' +
-        '<button class="ytad-p-up" style="' + btnStyle + '" title="涓婄Щ锛堟彁楂樹紭鍏堢骇锛?>鈫?/button>' +
-        '<button class="ytad-p-down" style="' + btnStyle + '" title="涓嬬Щ">鈫?/button>' +
-        '<button class="ytad-p-test" style="' + btnStyle + '">娴嬭瘯</button>' +
-        '<button class="ytad-p-del" style="' + btnStyle + ';color:#ff8a80">鍒犻櫎</button></div>' +
-        '<label style="' + labelStyle + '">鍚嶇О</label>' +
+        '<strong style="flex:1">供应商 ' + (idx + 1) + (idx === 0 ? '（优先）' : '') + '</strong>' +
+        '<button class="ytad-p-up" style="' + btnStyle + '" title="上移（提高优先级）">↑</button>' +
+        '<button class="ytad-p-down" style="' + btnStyle + '" title="下移">↓</button>' +
+        '<button class="ytad-p-test" style="' + btnStyle + '">测试</button>' +
+        '<button class="ytad-p-del" style="' + btnStyle + ';color:#ff8a80">删除</button></div>' +
+        '<label style="' + labelStyle + '">名称</label>' +
         '<input class="ytad-p-name" value="' + escAttr(prov.name) + '" style="' + inputStyle + '">' +
-        '<label style="' + labelStyle + '">鎺ュ彛鍦板潃 Base URL锛圤penAI 鍏煎锛?/label>' +
+        '<label style="' + labelStyle + '">接口地址 Base URL（OpenAI 兼容）</label>' +
         '<input class="ytad-p-base" value="' + escAttr(prov.baseUrl) + '" style="' + inputStyle + '">' +
-        '<label style="' + labelStyle + '">妯″瀷鍚?/label>' +
+        '<label style="' + labelStyle + '">模型名</label>' +
         '<input class="ytad-p-model" value="' + escAttr(prov.model) + '" style="' + inputStyle + '">' +
-        '<label style="' + labelStyle + '">API Key锛堝彧淇濆瓨鍦ㄦ湰鍦帮紝涓嶈鍙戠粰浠讳綍浜猴級</label>' +
+        '<label style="' + labelStyle + '">API Key（只保存在本地，不要发给任何人）</label>' +
         '<input class="ytad-p-key" type="password" value="' + escAttr(prov.apiKey) + '" style="' + inputStyle + '">' +
         '<label style="display:flex;gap:6px;align-items:center;margin-top:9px">' +
-        '<input class="ytad-p-enabled" type="checkbox"' + (prov.enabled ? ' checked' : '') + '> 鍚敤杩欎釜渚涘簲鍟?/label>' +
+        '<input class="ytad-p-enabled" type="checkbox"' + (prov.enabled ? ' checked' : '') + '> 启用这个供应商</label>' +
         '<div class="ytad-p-result" style="color:#9ccc65;margin-top:6px;line-height:1.5"></div></div>';
     }
 
     function render() {
       p.innerHTML =
-        '<div style="font-weight:700;font-size:14px">妞嶅叆骞垮憡璺宠繃锛圷ouTube + B绔欙級路 璁剧疆</div>' +
-        '<div style="margin-top:10px;color:#bbb">杞垏鏂瑰紡</div>' +
+        '<div style="font-weight:700;font-size:14px">植入广告跳过（YouTube + B站）· 设置</div>' +
+        '<div style="margin-top:10px;color:#bbb">轮切方式</div>' +
         '<label style="display:flex;gap:6px;align-items:flex-start;margin-top:6px;line-height:1.5">' +
         '<input type="radio" name="ytad-mode" value="failover"' + (mode !== 'roundrobin' ? ' checked' : '') + ' style="margin-top:3px">' +
-        '<span><strong>鏁呴殰杞Щ锛堟帹鑽愶級</strong>锛氫竴鐩寸敤鎺掔涓€鐨勪緵搴斿晢锛涜Е鍙?429 鎴栨姤閿欐椂锛屽綋鍓嶈棰戠珛鍒诲垏鍒颁笅涓€涓紝澶辫触鐨勮繘鍏ュ喎鍗淬€?/span></label>' +
+        '<span><strong>故障转移（推荐）</strong>：一直用排第一的供应商；触发 429 或报错时，当前视频立刻切到下一个，失败的进入冷却。</span></label>' +
         '<label style="display:flex;gap:6px;align-items:flex-start;margin-top:6px;line-height:1.5">' +
         '<input type="radio" name="ytad-mode" value="roundrobin"' + (mode === 'roundrobin' ? ' checked' : '') + ' style="margin-top:3px">' +
-        '<span><strong>杞</strong>锛氭瘡涓棰戣疆鎹㈣捣濮嬩緵搴斿晢锛圓鈫払鈫扖鈫扐锛夛紝鎶婂厤璐归搴︽憡寮€锛涙姤閿欏悓鏍风珛鍒诲垏鎹€?/span></label>' +
+        '<span><strong>轮询</strong>：每个视频轮换起始供应商（A→B→C→A），把免费额度摊开；报错同样立刻切换。</span></label>' +
         '<div id="ytad-providers">' + providers.map(providerCard).join('') + '</div>' +
         '<div style="display:flex;gap:8px;margin-top:12px">' +
         '<select id="ytad-preset" style="flex:1;background:#111;color:#fff;border:1px solid #444;border-radius:6px;padding:7px">' +
         PROVIDER_PRESETS.map((x, i) => '<option value="' + i + '">' + escAttr(x.name) + '</option>').join('') + '</select>' +
-        '<button id="ytad-add" style="' + btnStyle + ';padding:7px 12px">锛?娣诲姞渚涘簲鍟?/button></div>' +
+        '<button id="ytad-add" style="' + btnStyle + ';padding:7px 12px">＋ 添加供应商</button></div>' +
         '<label style="display:flex;gap:6px;align-items:center;margin-top:12px">' +
-        '<input id="ytad-auto" type="checkbox"' + (autoSkipState ? ' checked' : '') + '> 鑷姩璺宠繃锛堝叧鎺夊垯鍙彁绀猴級</label>' +
+        '<input id="ytad-auto" type="checkbox"' + (autoSkipState ? ' checked' : '') + '> 自动跳过（关掉则只提示）</label>' +
         '<div style="display:flex;gap:8px;margin-top:12px">' +
-        '<button id="ytad-save" style="flex:1;background:#f5c518;color:#000;border:0;border-radius:6px;padding:7px;cursor:pointer;font-weight:700">淇濆瓨骞跺垎鏋愬綋鍓嶈棰?/button>' +
-        '<button id="ytad-close" style="' + btnStyle + ';padding:7px 12px">鍏抽棴</button></div>' +
-        '<div style="color:#888;margin-top:8px;line-height:1.5">椤哄簭灏辨槸浼樺厛绾с€?29 榛樿鍐峰嵈 15 鍒嗛挓锛堟帴鍙ｇ粰浜?Retry-After 鍒欐寜瀹冩潵锛夛紝' +
-        '401/403/妯″瀷涓嶅瓨鍦ㄥ喎鍗?1 灏忔椂锛涗繚瀛樿缃細娓呴櫎鍏ㄩ儴鍐峰嵈銆傝剼鏈尗浜戠澶囦唤浼氬甫涓婅繖浜涢厤缃紙鍚?Key 鏄庢枃锛夛紝澶囦唤鍒浼犮€?/div>';
+        '<button id="ytad-save" style="flex:1;background:#f5c518;color:#000;border:0;border-radius:6px;padding:7px;cursor:pointer;font-weight:700">保存并分析当前视频</button>' +
+        '<button id="ytad-close" style="' + btnStyle + ';padding:7px 12px">关闭</button></div>' +
+        '<div style="color:#888;margin-top:8px;line-height:1.5">顺序就是优先级。429 默认冷却 15 分钟（接口给了 Retry-After 则按它来），' +
+        '401/403/模型不存在冷却 1 小时；保存设置会清除全部冷却。脚本猫云端备份会带上这些配置（含 Key 明文），备份别外传。</div>';
 
       p.querySelectorAll('.ytad-provider').forEach((card, idx) => {
         card.querySelector('.ytad-p-del').onclick = () => {
           collect();
-          if (providers.length <= 1) { toast('鑷冲皯淇濈暀涓€涓緵搴斿晢'); return; }
+          if (providers.length <= 1) { toast('至少保留一个供应商'); return; }
           providers.splice(idx, 1); render();
         };
         card.querySelector('.ytad-p-up').onclick = () => {
@@ -345,16 +347,16 @@
           collect();
           const prov = providers[idx];
           const out = card.querySelector('.ytad-p-result');
-          if (!prov.apiKey || !prov.baseUrl || !prov.model) { out.style.color = '#ff8a80'; out.textContent = '鍏堟妸鍦板潃銆佹ā鍨嬪拰 Key 濉叏鍐嶆祴璇?; return; }
-          ev.target.disabled = true; out.style.color = '#bbb'; out.textContent = '娴嬭瘯涓€?;
+          if (!prov.apiKey || !prov.baseUrl || !prov.model) { out.style.color = '#ff8a80'; out.textContent = '先把地址、模型和 Key 填全再测试'; return; }
+          ev.target.disabled = true; out.style.color = '#bbb'; out.textContent = '测试中…';
           const t0 = Date.now();
           try {
-            await callProviderChat(prov, [{ role: 'user', content: '鍙洖澶?OK' }], 16);
+            await callProviderChat(prov, [{ role: 'user', content: '只回复 OK' }], 16);
             out.style.color = '#9ccc65';
-            out.textContent = '鉁?鍙敤锛岃€楁椂 ' + ((Date.now() - t0) / 1000).toFixed(1) + ' 绉?;
+            out.textContent = '✓ 可用，耗时 ' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒';
           } catch (e) {
             out.style.color = '#ff8a80';
-            out.textContent = '鉁?' + (e && e.message ? e.message : e);
+            out.textContent = '✗ ' + (e && e.message ? e.message : e);
           } finally { ev.target.disabled = false; }
         };
       });
@@ -373,7 +375,7 @@
         GM_setValue('autoSkip', autoSkipState);
         clearCooldowns();
         p.remove();
-        toast('璁剧疆宸蹭繚瀛橈紙' + getEnabledProviders().length + ' 涓彲鐢ㄤ緵搴斿晢锛?);
+        toast('设置已保存（' + getEnabledProviders().length + ' 个可用供应商）');
         analyze(true);
       };
     }
@@ -386,7 +388,7 @@
       if (!cards.length) return;
       providers = Array.from(cards).map((card) => ({
         id: card.getAttribute('data-id') || newProviderId(),
-        name: card.querySelector('.ytad-p-name').value.trim() || '鏈懡鍚嶄緵搴斿晢',
+        name: card.querySelector('.ytad-p-name').value.trim() || '未命名供应商',
         baseUrl: card.querySelector('.ytad-p-base').value.trim().replace(/\/+$/, ''),
         model: card.querySelector('.ytad-p-model').value.trim(),
         apiKey: card.querySelector('.ytad-p-key').value.trim(),
@@ -397,8 +399,8 @@
     render();
   }
   if (typeof GM_registerMenuCommand === 'function') {
-    GM_registerMenuCommand('妞嶅叆骞垮憡璺宠繃锛氳缃?, openSettings);
-    GM_registerMenuCommand('妞嶅叆骞垮憡璺宠繃锛氶噸鏂板垎鏋愬綋鍓嶈棰?, () => {
+    GM_registerMenuCommand('植入广告跳过：设置', openSettings);
+    GM_registerMenuCommand('植入广告跳过：重新分析当前视频', () => {
       if (currentVideoId) GM_setValue('cache_' + currentVideoId, '');
       analyze(true);
     });
@@ -421,8 +423,8 @@
     const btn = document.getElementById('ytadguard-edit');
     if (btn) btn.style.display = segments.length ? '' : 'none';
     if (segments.length) {
-      setStatus('妞嶅叆骞垮憡妫€娴嬶細' + segments.length + ' 娈?' +
-        segments.map((s) => fmt(s.start) + '鈥? + fmt(s.end)).join('銆?));
+      setStatus('植入广告检测：' + segments.length + ' 段 ' +
+        segments.map((s) => fmt(s.start) + '–' + fmt(s.end)).join('、'));
     }
   }
   function sbUserId() {
@@ -439,9 +441,9 @@
   }
   async function submitToSponsorBlock() {
     const todo = segments.filter((s) => !s.disabled && !s.submitted);
-    if (!todo.length) { toast('娌℃湁寰呮彁浜ょ殑鐗囨锛堝凡鎻愪氦杩囩殑涓嶄細閲嶅鎻愪氦锛?); return; }
-    const desc = todo.map((s) => fmt(s.start) + '鈥? + fmt(s.end)).join('銆?);
-    if (!confirm('鎶婅繖 ' + todo.length + ' 娈碉紙' + desc + '锛夋彁浜ゅ埌 SponsorBlock锛焅n璇风‘璁や綘宸茬湅杩囥€佹椂闂村熀鏈棤璇€?)) return;
+    if (!todo.length) { toast('没有待提交的片段（已提交过的不会重复提交）'); return; }
+    const desc = todo.map((s) => fmt(s.start) + '–' + fmt(s.end)).join('、');
+    if (!confirm('把这 ' + todo.length + ' 段（' + desc + '）提交到 SponsorBlock？\n请确认你已看过、时间基本无误。')) return;
     const video = getVideoEl();
     try {
       const r = await gmRequest({
@@ -460,18 +462,18 @@
       if (r.status === 200) {
         todo.forEach((s) => { s.submitted = true; });
         saveCache();
-        toast('宸叉彁浜ゅ埌 SponsorBlock锛岃阿璋綘鏇垮叾浠栬浼楁爣娉?);
+        toast('已提交到 SponsorBlock，谢谢你替其他观众标注');
         openEditor(true);
       } else if (r.status === 409) {
         todo.forEach((s) => { s.submitted = true; });
         saveCache();
-        toast('SponsorBlock 涓婂凡鏈夌浉鍚岀墖娈碉紝涓嶇敤閲嶅鎻愪氦');
+        toast('SponsorBlock 上已有相同片段，不用重复提交');
         openEditor(true);
       } else {
-        toast('鎻愪氦澶辫触 HTTP ' + r.status + '锛? + String(r.responseText || '').slice(0, 120));
+        toast('提交失败 HTTP ' + r.status + '：' + String(r.responseText || '').slice(0, 120));
       }
     } catch (e) {
-      toast('鎻愪氦澶辫触锛? + (e && e.message ? e.message : e));
+      toast('提交失败：' + (e && e.message ? e.message : e));
     }
   }
   function openEditor(forceReopen) {
@@ -479,7 +481,7 @@
     let p = document.getElementById('ytadguard-editor');
     if (p && !forceReopen) { p.remove(); return; }
     if (p) p.remove();
-    if (!segments.length) { toast('褰撳墠瑙嗛杩樻病鏈夎瘑鍒埌骞垮憡娈?); return; }
+    if (!segments.length) { toast('当前视频还没有识别到广告段'); return; }
     p = document.createElement('div');
     p.id = 'ytadguard-editor';
     p.style.cssText = 'position:fixed;left:16px;bottom:64px;z-index:100000;width:380px;max-height:70vh;overflow:auto;' +
@@ -487,29 +489,29 @@
       'font-family:system-ui,"Microsoft YaHei",sans-serif;box-shadow:0 4px 24px rgba(0,0,0,.5)';
     const inputStyle = 'width:64px;background:#111;color:#fff;border:1px solid #444;border-radius:6px;padding:5px;text-align:center';
     const btnStyle = 'background:#333;color:#fff;border:0;border-radius:6px;padding:5px 8px;cursor:pointer';
-    let html = '<div style="font-weight:700;font-size:14px;margin-bottom:4px">鎵嬪姩璋冩暣骞垮憡鏃堕棿</div>' +
-      '<div style="color:#999;line-height:1.5;margin-bottom:8px">鏃堕棿鏍煎紡 鍒?绉掞紙濡?5:41锛夛紝涔熷彲浠ョ洿鎺ュ～绉掓暟銆傜偣銆岄瑙堛€嶈烦鍒拌鐐瑰墠 2 绉掓牳瀵癸紝棰勮鏃惰繖涓€娈典笉浼氳嚜鍔ㄨ烦銆?/div>';
+    let html = '<div style="font-weight:700;font-size:14px;margin-bottom:4px">手动调整广告时间</div>' +
+      '<div style="color:#999;line-height:1.5;margin-bottom:8px">时间格式 分:秒（如 5:41），也可以直接填秒数。点「预览」跳到该点前 2 秒核对，预览时这一段不会自动跳。</div>';
     segments.forEach((s, i) => {
       html += '<div style="border-top:1px solid #333;padding:8px 0">' +
-        '<div style="color:#bbb;margin-bottom:5px">绗?' + (i + 1) + ' 娈? +
-        (s.brand ? '锛? + s.brand.replace(/</g, '&lt;') + '锛? : '') +
-        (s.submitted ? ' <span style="color:#7ac74f">宸叉彁浜?SponsorBlock</span>' : '') + '</div>' +
+        '<div style="color:#bbb;margin-bottom:5px">第 ' + (i + 1) + ' 段' +
+        (s.brand ? '（' + s.brand.replace(/</g, '&lt;') + '）' : '') +
+        (s.submitted ? ' <span style="color:#7ac74f">已提交 SponsorBlock</span>' : '') + '</div>' +
         '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
         '<input id="ytad-start-' + i + '" value="' + fmt(s.start) + '" style="' + inputStyle + '">' +
-        '<span>鈥?/span>' +
+        '<span>–</span>' +
         '<input id="ytad-end-' + i + '" value="' + fmt(s.end) + '" style="' + inputStyle + '">' +
-        '<button data-preview="' + i + '" style="' + btnStyle + '">棰勮寮€澶?/button>' +
-        '<button data-preview-end="' + i + '" style="' + btnStyle + '">棰勮缁撳熬</button>' +
-        '<button data-del="' + i + '" style="' + btnStyle + ';color:#ff8a8a">鍒犻櫎</button>' +
+        '<button data-preview="' + i + '" style="' + btnStyle + '">预览开头</button>' +
+        '<button data-preview-end="' + i + '" style="' + btnStyle + '">预览结尾</button>' +
+        '<button data-del="' + i + '" style="' + btnStyle + ';color:#ff8a8a">删除</button>' +
         '</div></div>';
     });
     html += '<div style="display:flex;gap:8px;margin-top:12px">' +
-      '<button id="ytad-edit-save" style="flex:1;background:#f5c518;color:#000;border:0;border-radius:6px;padding:7px;cursor:pointer;font-weight:700">淇濆瓨淇敼</button>' +
-      '<button id="ytad-edit-close" style="' + btnStyle + ';padding:7px 12px">鍏抽棴</button></div>';
+      '<button id="ytad-edit-save" style="flex:1;background:#f5c518;color:#000;border:0;border-radius:6px;padding:7px;cursor:pointer;font-weight:700">保存修改</button>' +
+      '<button id="ytad-edit-close" style="' + btnStyle + ';padding:7px 12px">关闭</button></div>';
     if (!isBili) {
       html += '<button id="ytad-sb-submit" style="width:100%;margin-top:8px;background:#2e7d32;color:#fff;border:0;' +
-        'border-radius:6px;padding:7px;cursor:pointer;font-weight:700">纭鏃犺锛屾彁浜ゅ埌 SponsorBlock</button>' +
-        '<div style="color:#888;margin-top:6px;line-height:1.5">鎻愪氦鍓嶈鍏堜繚瀛樹慨鏀瑰苟澶ц嚧鏍稿銆係ponsorBlock 涓嶅厑璁稿叏鑷姩鎻愪氦锛屾墍浠ヨ繖閲屼繚鐣欎綘鐐硅繖涓€涓嬬‘璁ゃ€?/div>';
+        'border-radius:6px;padding:7px;cursor:pointer;font-weight:700">确认无误，提交到 SponsorBlock</button>' +
+        '<div style="color:#888;margin-top:6px;line-height:1.5">提交前请先保存修改并大致核对。SponsorBlock 不允许全自动提交，所以这里保留你点这一下确认。</div>';
     }
     p.innerHTML = html;
     document.body.appendChild(p);
@@ -541,7 +543,7 @@
         const st = parseTime(document.getElementById('ytad-start-' + i).value);
         const en = parseTime(document.getElementById('ytad-end-' + i).value);
         if (st === null || en === null || en - st < 1 || st < 0 || en > dur + 1) {
-          toast('绗?' + (i + 1) + ' 娈垫椂闂翠笉鍚堟硶锛屾鏌ヤ竴涓嬫牸寮忓拰鍏堝悗椤哄簭');
+          toast('第 ' + (i + 1) + ' 段时间不合法，检查一下格式和先后顺序');
           return;
         }
         if (segments[i].start !== st || segments[i].end !== en) segments[i].submitted = false;
@@ -552,7 +554,7 @@
       }
       segments.sort((a, b) => a.start - b.start);
       saveCache(); drawMarkers(); refreshStatus();
-      toast('宸蹭繚瀛橈紝鏍囪鍜岃嚜鍔ㄨ烦杩囧凡鎸夋柊鏃堕棿鐢熸晥');
+      toast('已保存，标记和自动跳过已按新时间生效');
       openEditor(true);
     };
     const sb = document.getElementById('ytad-sb-submit');
@@ -575,20 +577,20 @@
     const dateStr = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') +
       '-' + String(today.getDate()).padStart(2, '0');
     let md = '# ' + title + '\n\n' +
-      '- 鏉ユ簮锛歔' + (isBili ? 'B绔? : 'YouTube') + '](' + location.href.split('&t=')[0] + ')\n' +
-      '- 瀵煎嚭鏃ユ湡锛? + dateStr + '\n';
+      '- 来源：[' + (isBili ? 'B站' : 'YouTube') + '](' + location.href.split('&t=')[0] + ')\n' +
+      '- 导出日期：' + dateStr + '\n';
     if (segments.length) {
-      md += '- 妞嶅叆骞垮憡娈碉紙宸茶嚜鍔ㄨ烦杩囷級锛? +
-        segments.map((sg) => fmt(sg.start) + '鈥? + fmt(sg.end) + (sg.brand ? '锛? + sg.brand + '锛? : '')).join('銆?) + '\n';
+      md += '- 植入广告段（已自动跳过）：' +
+        segments.map((sg) => fmt(sg.start) + '–' + fmt(sg.end) + (sg.brand ? '（' + sg.brand + '）' : '')).join('、') + '\n';
     }
-    md += '\n## 绗旇\n\n- [ ] \n\n## 瀛楀箷鍏ㄦ枃\n\n';
+    md += '\n## 笔记\n\n- [ ] \n\n## 字幕全文\n\n';
     // Merge cues into ~30s paragraphs with clickable timestamps.
     let paraStart = null, buf = [];
     const flush = () => {
       if (paraStart === null || !buf.length) return;
       const inAd = segments.some((sg) => paraStart >= sg.start && paraStart < sg.end);
       md += '[' + fmt(paraStart) + '](' + timeLink(paraStart) + ') ' +
-        (inAd ? '~~' + buf.join(' ') + '~~锛堟鍏ュ箍鍛婏級' : buf.join(' ')) + '\n\n';
+        (inAd ? '~~' + buf.join(' ') + '~~（植入广告）' : buf.join(' ')) + '\n\n';
       buf = [];
     };
     for (const c of cues) {
@@ -600,17 +602,17 @@
   }
   async function exportMarkdown() {
     const key = currentKey();
-    if (!key) { toast('娌¤瘑鍒埌褰撳墠瑙嗛'); return; }
+    if (!key) { toast('没识别到当前视频'); return; }
     try {
-      toast('姝ｅ湪鎷夊瓧骞曠敓鎴愮瑪璁扳€?);
+      toast('正在拉字幕生成笔记…');
       let cues, title;
       if (lastTranscript && lastTranscript.key === key) {
         cues = lastTranscript.cues; title = lastTranscript.title;
       } else {
         const tr = isBili ? await getBiliTranscript() : await getTranscript(key);
-        if (tr.error) { toast('瀵煎嚭澶辫触锛? + tr.error); return; }
+        if (tr.error) { toast('导出失败：' + tr.error); return; }
         cues = tr.cues;
-        title = tr.title || document.title.replace(/ - YouTube$/, '').replace(/_鍝斿摡鍝斿摡_bilibili$/, '');
+        title = tr.title || document.title.replace(/ - YouTube$/, '').replace(/_哔哩哔哩_bilibili$/, '');
         lastTranscript = { key, cues, title };
       }
       const md = buildMarkdown(cues, title);
@@ -627,9 +629,9 @@
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-      toast(copied ? '绗旇宸插鍒跺埌鍓创鏉匡紝骞朵笅杞戒簡 .md 鏂囦欢' : '绗旇宸蹭笅杞戒负 .md 鏂囦欢锛堝壀璐存澘澶嶅埗澶辫触锛?);
+      toast(copied ? '笔记已复制到剪贴板，并下载了 .md 文件' : '笔记已下载为 .md 文件（剪贴板复制失败）');
     } catch (e) {
-      toast('瀵煎嚭澶辫触锛? + (e && e.message ? e.message : e));
+      toast('导出失败：' + (e && e.message ? e.message : e));
     }
   }
 
@@ -711,14 +713,14 @@
       if (tracks.length) break;
       await sleep(500);
     }
-    if (!tracks.length) return { error: '杩欎釜瑙嗛娌℃湁瀛楀箷杞ㄩ亾锛屾棤娉曠敤瀛楀箷璇嗗埆锛堢儳褰曞瓧骞曚笉绠楋級' };
+    if (!tracks.length) return { error: '这个视频没有字幕轨道，无法用字幕识别（烧录字幕不算）' };
     const track = pickTrack(tracks);
     let cues = await fetchCaptions(track);
     if (!cues) {
       await enableCaptionsAndWait(track);
       cues = await fetchCaptions(track);
     }
-    if (!cues) return { error: '瀛楀箷鎷夊彇涓虹┖锛圷ouTube 鐨?PoToken 闄愬埗锛夛紝鐐广€岄噸鏂板垎鏋愩€嶅啀璇曚竴娆? };
+    if (!cues) return { error: '字幕拉取为空（YouTube 的 PoToken 限制），点「重新分析」再试一次' };
     return { cues, lang: track.languageCode, kind: track.kind || 'manual' };
   }
 
@@ -753,7 +755,7 @@
     });
     const j = JSON.parse(r.responseText);
     const d = j && j.data;
-    if (!d) throw new Error('B绔欒棰戜俊鎭帴鍙ｆ棤杩斿洖');
+    if (!d) throw new Error('B站视频信息接口无返回');
     const pages = d.pages || [];
     const page = pages[meta.p - 1] || pages[0] || {};
     meta.aid = d.aid;
@@ -765,11 +767,11 @@
 
   async function getBiliTranscript() {
     let meta = biliMeta();
-    if (!meta) return { error: '娌¤瘑鍒埌 BV 鍙? };
+    if (!meta) return { error: '没识别到 BV 号' };
     // Wait briefly for page state / player's own subtitle request.
     for (let i = 0; i < 16 && !meta.cid; i++) { await sleep(500); meta = biliMeta() || meta; }
     try { meta = await biliMetaViaApi(meta); } catch (e) {
-      if (!meta.cid) return { error: '鎷夸笉鍒拌棰?cid锛? + e.message };
+      if (!meta.cid) return { error: '拿不到视频 cid：' + e.message };
     }
 
     // Prefer the subtitle list captured from the player's own signed request.
@@ -798,9 +800,9 @@
       } catch (e) { fallbackFailed = true; }
     }
     if (!subs || !subs.length) {
-      if (loginMid === 0) return { error: 'B绔欐湭鐧诲綍锛屽瓧骞曟帴鍙ｄ笉缁欏瓧骞曪紝鍏堢櫥褰旴绔欏啀鍒锋柊' };
-      if (fallbackFailed) return { error: '娌℃嬁鍒板瓧骞曞垪琛紙娌℃埅鍒版挱鏀惧櫒璇锋眰銆佺洿杩炴帴鍙ｄ篃娌¤繑鍥烇級锛屽埛鏂颁竴娆″啀璇曪紝杩樹笉琛屽氨鎴浘鍙戞垜' };
-      return { error: '杩欎釜瑙嗛娌℃湁瀛楀箷杞ㄩ亾锛圲P涓绘病浼犮€丅绔橝I瀛楀箷涔熸病鐢熸垚锛夛紝鏃犳硶鐢ㄥ瓧骞曡瘑鍒? };
+      if (loginMid === 0) return { error: 'B站未登录，字幕接口不给字幕，先登录B站再刷新' };
+      if (fallbackFailed) return { error: '没拿到字幕列表（没截到播放器请求、直连接口也没返回），刷新一次再试，还不行就截图发我' };
+      return { error: '这个视频没有字幕轨道（UP主没传、B站AI字幕也没生成），无法用字幕识别' };
     }
 
     const pickScore = (s) => {
@@ -812,18 +814,18 @@
       return 4;
     };
     const sub = subs.filter((s) => s.subtitle_url).sort((a, b) => pickScore(a) - pickScore(b))[0];
-    if (!sub) return { error: '瀛楀箷鍒楄〃閲屾病鏈夊彲鐢ㄥ湴鍧€锛堝彲鑳芥湭鐧诲綍锛? };
+    if (!sub) return { error: '字幕列表里没有可用地址（可能未登录）' };
 
     let subUrl = sub.subtitle_url;
     if (subUrl.startsWith('//')) subUrl = 'https:' + subUrl;
     const r = await gmRequest({ url: subUrl, timeout: 30000 });
     let body;
     try { body = JSON.parse(r.responseText).body; } catch (e) { body = null; }
-    if (!body || !body.length) return { error: 'B绔欏瓧骞曞唴瀹规媺鍙栦负绌猴紝鐐广€岄噸鏂板垎鏋愩€嶅啀璇? };
+    if (!body || !body.length) return { error: 'B站字幕内容拉取为空，点「重新分析」再试' };
     const cues = body
       .map((c) => ({ start: Number(c.from) || 0, end: Number(c.to) || 0, text: String(c.content || '').trim() }))
       .filter((c) => c.text);
-    if (!cues.length) return { error: 'B绔欏瓧骞曞唴瀹逛负绌? };
+    if (!cues.length) return { error: 'B站字幕内容为空' };
     return { cues, lang: sub.lan, title: meta.title, duration: meta.duration };
   }
 
@@ -883,24 +885,24 @@
         timeout: 180000,
       });
     } catch (e) {
-      throw providerError(providerLabel(prov) + ' ' + (e && e.message ? e.message : '缃戠粶璇锋眰澶辫触'), 0, 0);
+      throw providerError(providerLabel(prov) + ' ' + (e && e.message ? e.message : '网络请求失败'), 0, 0);
     }
     if (r.status < 200 || r.status >= 300) {
       let msg = 'HTTP ' + r.status;
       try {
         const j = JSON.parse(r.responseText);
-        if (j.error && j.error.message) msg += '锛? + j.error.message;
-        else if (j.message) msg += '锛? + j.message;
+        if (j.error && j.error.message) msg += '：' + j.error.message;
+        else if (j.message) msg += '：' + j.message;
       } catch (e) { /* keep status only */ }
       throw providerError(providerLabel(prov) + ' ' + msg, r.status, parseRetryAfter(r.responseHeaders));
     }
     let data;
     try { data = JSON.parse(r.responseText); } catch (e) {
-      throw providerError(providerLabel(prov) + ' 杩斿洖鐨勪笉鏄?JSON', 0, 0);
+      throw providerError(providerLabel(prov) + ' 返回的不是 JSON', 0, 0);
     }
     const content = data.choices && data.choices[0] && data.choices[0].message &&
       data.choices[0].message.content;
-    if (!content) throw providerError(providerLabel(prov) + ' 杩斿洖涓虹┖', 0, 0);
+    if (!content) throw providerError(providerLabel(prov) + ' 返回为空', 0, 0);
     return content;
   }
 
@@ -909,20 +911,20 @@
   // of the same video don't re-hit a provider that just failed.
   async function askLlm(lines, title, durationSec, state) {
     const prompt =
-      '浣犳槸涓€涓棰戝箍鍛婄墖娈垫娴嬪櫒銆備笅闈㈡槸' + (isBili ? 'B绔? : 'YouTube') + '瑙嗛銆? + title + '銆嬬殑瀛楀箷锛屾瘡琛屽紑澶?[绉掓暟s] 鏄琛屽紑濮嬫椂闂达紝瑙嗛鎬绘椂闀跨害 ' +
-      Math.floor(durationSec) + ' 绉掋€俓n' +
-      '璇锋壘鍑哄叾涓€屾鍏ュ箍鍛?/ 鍙ｆ挱鎺ㄥ箍銆嶇墖娈碉細鍗氫富涓烘煇涓搧鐗屻€佷骇鍝併€佹湇鍔°€佹父鎴忋€佽绋嬨€乂PN銆侀摼鎺ユ垨浼樻儬鐮佸仛鎺ㄥ箍锛屼笌瑙嗛姝ｅ父鍐呭鏃犲叧鎴栨槑鏄炬彃鍏ョ殑閮ㄥ垎銆俓n' +
-      '涓嶈鎶婃甯稿唴瀹硅鍒や负骞垮憡锛氭甯歌瘎娴嬨€佹暀绋嬮噷浣跨敤浜у搧銆佸墽鎯?鐭ヨ瘑鍐呭鏈韩銆佸崥涓绘彁鑷繁棰戦亾鎴栨眰璁㈤槄锛岄兘涓嶇畻妞嶅叆骞垮憡銆俓n' +
-      '鐗囨 start 鍙栨帹骞胯瘽鏈紑濮嬬殑绉掓暟锛堝寘鎷€屾劅璋㈡煇鏌愯禐鍔┿€嶃€屾帴涓嬫潵浠嬬粛銆嶈繖绫昏繃娓″彞锛夛紝end 鍙栨帹骞跨粨鏉熴€佸洖鍒版甯稿唴瀹瑰墠鐨勭鏁般€傚畞鍙竟鐣屼繚瀹堬紝涔熶笉瑕佹妸姝ｅ父鍐呭澶ф鍒掕繘鍘汇€俓n' +
-      '鍙緭鍑?JSON锛屼笉瑕佽В閲婏紝涓嶈浠ｇ爜鍧楋細{"segments":[{"start":鏁板瓧,"end":鏁板瓧,"confidence":0鍒?,"brand":"鍝佺墝鎴栦骇鍝佸悕","reason":"涓€鍙ヨ瘽鐞嗙敱"}]}銆傛病鏈夋鍏ュ箍鍛婂氨杈撳嚭 {"segments":[]}銆俓n\n瀛楀箷锛歕n' +
+      '你是一个视频广告片段检测器。下面是' + (isBili ? 'B站' : 'YouTube') + '视频《' + title + '》的字幕，每行开头 [秒数s] 是该行开始时间，视频总时长约 ' +
+      Math.floor(durationSec) + ' 秒。\n' +
+      '请找出其中「植入广告 / 口播推广」片段：博主为某个品牌、产品、服务、游戏、课程、VPN、链接或优惠码做推广，与视频正常内容无关或明显插入的部分。\n' +
+      '不要把正常内容误判为广告：正常评测、教程里使用产品、剧情/知识内容本身、博主提自己频道或求订阅，都不算植入广告。\n' +
+      '片段 start 取推广话术开始的秒数（包括「感谢某某赞助」「接下来介绍」这类过渡句），end 取推广结束、回到正常内容前的秒数。宁可边界保守，也不要把正常内容大段划进去。\n' +
+      '只输出 JSON，不要解释，不要代码块：{"segments":[{"start":数字,"end":数字,"confidence":0到1,"brand":"品牌或产品名","reason":"一句话理由"}]}。没有植入广告就输出 {"segments":[]}。\n\n字幕：\n' +
       lines.join('\n');
     const messages = [
-      { role: 'system', content: '浣犲彧杈撳嚭 JSON銆? },
+      { role: 'system', content: '你只输出 JSON。' },
       { role: 'user', content: prompt },
     ];
 
     const enabled = getEnabledProviders();
-    if (!enabled.length) throw new Error('娌℃湁鍙敤鐨勪緵搴斿晢锛屽厛鐐广€岃缃€嶅～ API Key');
+    if (!enabled.length) throw new Error('没有可用的供应商，先点「设置」填 API Key');
     const from = (state && state.currentIndex != null) ? state.currentIndex
       : ((state && state.startIndex) || 0);
     let order = enabled.map((_, i) => enabled[(from + i) % enabled.length]);
@@ -933,7 +935,7 @@
       if (!ready.length) {
         const earliest = Math.min.apply(null, order.map((prov) => cooldowns[prov.id].until));
         const mins = Math.max(1, Math.ceil((earliest - now) / 60000));
-        throw new Error('鎵€鏈変緵搴斿晢閮藉湪鍐峰嵈涓紙澶氬崐鏄檺娴侊級锛岀害 ' + mins + ' 鍒嗛挓鍚庢仮澶嶏紱鐐广€岄噸鏂板垎鏋愩€嶅彲寮哄埗閲嶈瘯');
+        throw new Error('所有供应商都在冷却中（多半是限流），约 ' + mins + ' 分钟后恢复；点「重新分析」可强制重试');
       }
       order = ready;
     }
@@ -943,11 +945,11 @@
     const failures = [];
     for (let i = 0; i < attempts.length; i++) {
       const prov = attempts[i];
-      if (i > 0) setStatus('妞嶅叆骞垮憡妫€娴嬶細' + failures[failures.length - 1] + '锛屽垏鎹㈠埌 ' + providerLabel(prov) + '鈥?);
+      if (i > 0) setStatus('植入广告检测：' + failures[failures.length - 1] + '，切换到 ' + providerLabel(prov) + '…');
       try {
         const content = await callProviderChat(prov, messages, 4096);
         const m = content.match(/\{[\s\S]*\}/);
-        if (!m) throw providerError(providerLabel(prov) + ' 娌℃湁鎸?JSON 杩斿洖', 0, 0);
+        if (!m) throw providerError(providerLabel(prov) + ' 没有按 JSON 返回', 0, 0);
         const parsed = JSON.parse(m[0]);
         if (state) {
           state.currentIndex = enabled.indexOf(prov);
@@ -962,7 +964,7 @@
         if (isRetryOfSame) await new Promise((res) => setTimeout(res, 1500));
       }
     }
-    throw new Error('鍏ㄩ儴渚涘簲鍟嗗け璐ワ細' + failures.join('锛?));
+    throw new Error('全部供应商失败：' + failures.join('；'));
   }
 
   function cleanSegments(raw, durationSec) {
@@ -1001,7 +1003,7 @@
     for (const s of segments) {
       const d = document.createElement('div');
       d.className = 'ytadguard-marker';
-      d.title = '妞嶅叆骞垮憡 ' + fmt(s.start) + '鈥? + fmt(s.end) + (s.brand ? '锛? + s.brand + '锛? : '');
+      d.title = '植入广告 ' + fmt(s.start) + '–' + fmt(s.end) + (s.brand ? '（' + s.brand + '）' : '');
       d.style.cssText = 'position:absolute;top:0;height:100%;background:rgba(245,197,24,.85);z-index:40;pointer-events:none;' +
         'left:' + (s.start / video.duration * 100) + '%;width:' + Math.max(0.4, (s.end - s.start) / video.duration * 100) + '%';
       bar.appendChild(d);
@@ -1019,13 +1021,13 @@
       if (t >= s.start && t < s.end - 0.5) {
         if (cfg.autoSkip) {
           video.currentTime = s.end + 0.1;
-          toast('宸茶烦杩囨鍏ュ箍鍛?' + fmt(s.start) + '鈥? + fmt(s.end) + (s.brand ? '锛? + s.brand + '锛? : ''), () => {
+          toast('已跳过植入广告 ' + fmt(s.start) + '–' + fmt(s.end) + (s.brand ? '（' + s.brand + '）' : ''), () => {
             s.disabled = true;
             video.currentTime = s.start;
           });
         } else if (!s.notified) {
           s.notified = true;
-          toast('妞嶅叆骞垮憡 ' + fmt(s.start) + '鈥? + fmt(s.end) + (s.brand ? '锛? + s.brand + '锛? : ''), null);
+          toast('植入广告 ' + fmt(s.start) + '–' + fmt(s.end) + (s.brand ? '（' + s.brand + '）' : ''), null);
         }
         break;
       }
@@ -1048,8 +1050,8 @@
           if (Date.now() - c.ts < 30 * 24 * 3600 * 1000) {
             segments = c.segments;
             setStatus(segments.length
-              ? '妞嶅叆骞垮憡妫€娴嬶細宸叉爣璁?' + segments.length + ' 娈碉紙缂撳瓨锛?
-              : '妞嶅叆骞垮憡妫€娴嬶細鏈彂鐜帮紙缂撳瓨锛?);
+              ? '植入广告检测：已标记 ' + segments.length + ' 段（缓存）'
+              : '植入广告检测：未发现（缓存）');
             setTimeout(drawMarkers, 1500);
             refreshStatus();
             return;
@@ -1059,7 +1061,7 @@
     }
 
     if (!getEnabledProviders().length) {
-      setStatus('妞嶅叆骞垮憡妫€娴嬶細鍏堢偣銆岃缃€嶅～ API Key');
+      setStatus('植入广告检测：先点「设置」填 API Key');
       return;
     }
 
@@ -1067,14 +1069,14 @@
     segments = [];
     drawMarkers();
     try {
-      setStatus('妞嶅叆骞垮憡妫€娴嬶細鎷夊彇瀛楀箷涓€?);
+      setStatus('植入广告检测：拉取字幕中…');
       const tr = isBili ? await getBiliTranscript() : await getTranscript(videoId);
       if (currentKey() !== videoId) return; // navigated away
-      if (tr.error) { setStatus('妞嶅叆骞垮憡妫€娴嬶細' + tr.error); return; }
+      if (tr.error) { setStatus('植入广告检测：' + tr.error); return; }
 
       const video = getVideoEl();
       const durationSec = (video && video.duration) || tr.duration || tr.cues[tr.cues.length - 1].end;
-      const title = tr.title || document.title.replace(/ - YouTube$/, '').replace(/_鍝斿摡鍝斿摡_bilibili$/, '');
+      const title = tr.title || document.title.replace(/ - YouTube$/, '').replace(/_哔哩哔哩_bilibili$/, '');
       lastTranscript = { key: videoId, cues: tr.cues, title };
       const lines = bucketize(tr.cues);
 
@@ -1101,27 +1103,27 @@
       for (let i = 0; i < chunks.length; i++) {
         const provs = getEnabledProviders();
         const cur = provs[llmState.currentIndex != null ? llmState.currentIndex : startIndex];
-        setStatus('妞嶅叆骞垮憡妫€娴嬶細AI 鍒嗘瀽涓? + (chunks.length > 1 ? '锛? + (i + 1) + '/' + chunks.length + '锛? : '') +
-          (cur ? ' 路 ' + providerLabel(cur) : '') + '锛屽厤璐规ā鍨嬪彲鑳借绛夊崄鍑犵鈥?);
+        setStatus('植入广告检测：AI 分析中' + (chunks.length > 1 ? '（' + (i + 1) + '/' + chunks.length + '）' : '') +
+          (cur ? ' · ' + providerLabel(cur) : '') + '，免费模型可能要等十几秒…');
         raw = raw.concat(await askLlm(chunks[i], title, durationSec, llmState));
         if (currentKey() !== videoId) return;
       }
-      const usedSuffix = llmState.usedNames.size ? '锛? + Array.from(llmState.usedNames).join(' 鈫?') + '锛? : '';
+      const usedSuffix = llmState.usedNames.size ? '（' + Array.from(llmState.usedNames).join(' → ') + '）' : '';
 
       segments = cleanSegments(raw, durationSec);
       GM_setValue('cache_' + videoId, JSON.stringify({ ts: Date.now(), segments }));
       if (segments.length) {
-        setStatus('妞嶅叆骞垮憡妫€娴嬶細鍙戠幇 ' + segments.length + ' 娈?' +
-          segments.map((s) => fmt(s.start) + '鈥? + fmt(s.end)).join('銆?) + usedSuffix);
-        toast('鍙戠幇 ' + segments.length + ' 娈垫鍏ュ箍鍛婏細' +
-          segments.map((s) => fmt(s.start) + '鈥? + fmt(s.end)).join('銆?));
+        setStatus('植入广告检测：发现 ' + segments.length + ' 段 ' +
+          segments.map((s) => fmt(s.start) + '–' + fmt(s.end)).join('、') + usedSuffix);
+        toast('发现 ' + segments.length + ' 段植入广告：' +
+          segments.map((s) => fmt(s.start) + '–' + fmt(s.end)).join('、'));
       } else {
-        setStatus('妞嶅叆骞垮憡妫€娴嬶細AI 鏈彂鐜版鍏ュ箍鍛? + usedSuffix);
+        setStatus('植入广告检测：AI 未发现植入广告' + usedSuffix);
       }
       drawMarkers();
       refreshStatus();
     } catch (e) {
-      setStatus('妞嶅叆骞垮憡妫€娴嬪け璐ワ細' + (e && e.message ? e.message : e));
+      setStatus('植入广告检测失败：' + (e && e.message ? e.message : e));
     } finally {
       analyzing = false;
       // Navigated (or re-analyze clicked) while this run was in flight: run the queued one.
@@ -1157,4 +1159,3 @@
     }
   });
 })();
-
