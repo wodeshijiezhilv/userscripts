@@ -1,9 +1,8 @@
-// ==UserScript==
-// @name         万能复制解锁（全站）
+﻿// ==UserScript==
+// @name         涓囪兘澶嶅埗瑙ｉ攣锛堝叏绔欙級
 // @namespace    https://github.com/wodeshijiezhilv/userscripts
-// @version      0.1.1
-// @description  所有网站解除禁止选中、禁止复制、禁止右键菜单等限制。Alt+Shift+C 开关，Alt+Shift+X 强力模式。无远程规则、无数据收集。
-// @author       Melissa
+// @version      0.1.2
+// @description  鎵€鏈夌綉绔欒В闄ょ姝㈤€変腑銆佺姝㈠鍒躲€佺姝㈠彸閿彍鍗曠瓑闄愬埗銆侫lt+Shift+C 寮€鍏筹紝Alt+Shift+X 寮哄姏妯″紡銆傛棤杩滅▼瑙勫垯銆佹棤鏁版嵁鏀堕泦銆?// @author       wodeshijiezhilv
 // @match        *://*/*
 // @exclude      *://localhost/*
 // @exclude      *://127.0.0.1/*
@@ -125,12 +124,12 @@
     const s = document.getElementById('muse-copy-unlock-css');
     if (s) s.remove();
     injectCss();
-    toast('万能复制解锁：' + (v ? '已开启' : '已关闭（刷新页面完全恢复原样）'));
+    toast('涓囪兘澶嶅埗瑙ｉ攣锛? + (v ? '宸插紑鍚? : '宸插叧闂紙鍒锋柊椤甸潰瀹屽叏鎭㈠鍘熸牱锛?));
   }
   function setStrong(v) {
     strong = v;
     GM_setValue('strong', v);
-    toast('万能复制解锁强力模式：' + (v ? '已开启' : '已关闭'));
+    toast('涓囪兘澶嶅埗瑙ｉ攣寮哄姏妯″紡锛? + (v ? '宸插紑鍚? : '宸插叧闂?));
   }
   window.addEventListener('keydown', (e) => {
     if (!e.altKey || !e.shiftKey) return;
@@ -138,7 +137,8 @@
     if (/^x$/i.test(e.key || '')) { e.preventDefault(); setStrong(!strong); }
   }, true);
   if (typeof GM_registerMenuCommand === 'function') {
-    GM_registerMenuCommand('万能复制解锁：开关 (Alt+Shift+C)', () => setEnabled(!enabled));
-    GM_registerMenuCommand('万能复制解锁：强力模式开关 (Alt+Shift+X)', () => setStrong(!strong));
+    GM_registerMenuCommand('涓囪兘澶嶅埗瑙ｉ攣锛氬紑鍏?(Alt+Shift+C)', () => setEnabled(!enabled));
+    GM_registerMenuCommand('涓囪兘澶嶅埗瑙ｉ攣锛氬己鍔涙ā寮忓紑鍏?(Alt+Shift+X)', () => setStrong(!strong));
   }
 })();
+
