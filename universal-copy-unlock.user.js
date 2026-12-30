@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         万能复制解锁（全站）
 // @namespace    https://github.com/wodeshijiezhilv/userscripts
-// @version      0.1.2
+// @version      0.1.3
 // @description  所有网站解除禁止选中、禁止复制、禁止右键菜单等限制。Alt+Shift+C 开关，Alt+Shift+X 强力模式。无远程规则、无数据收集。
 // @author       wodeshijiezhilv
 // @match        *://*/*
 // @exclude      *://localhost/*
 // @exclude      *://127.0.0.1/*
+// @exclude      *://*.altare.global/*
 // @run-at       document-start
 // @grant        GM_setValue
 // @grant        GM_getValue
