@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube 植入广告跳过（LLM 版）
 // @namespace    https://github.com/Warma10032/VideoAdGuard-inspired
-// @version      0.5.1
+// @version      0.5.2
 // @description  打开视频自动分析：读取 YouTube / B站字幕，用大语言模型（默认智谱 GLM-4.5-Flash 免费模型）识别视频内植入/口播广告并自动跳过。支持多供应商故障转移 / 轮询，API Key 只保存在本地脚本猫存储中。
 // @author       wodeshijiezhilv
 // @match        https://www.youtube.com/watch*
@@ -300,7 +300,10 @@
         '<label style="' + labelStyle + '">模型名</label>' +
         '<input class="ytad-p-model" value="' + escAttr(prov.model) + '" style="' + inputStyle + '">' +
         '<label style="' + labelStyle + '">API Key（只保存在本地，不要发给任何人）</label>' +
-        '<input class="ytad-p-key" type="password" value="' + escAttr(prov.apiKey) + '" style="' + inputStyle + '">' +
+        '<div style="display:flex;gap:6px;align-items:center">' +
+        '<input class="ytad-p-key" type="password" value="' + escAttr(prov.apiKey) + '" style="' + inputStyle + ';flex:1">' +
+        '<button class="ytad-p-eye" style="' + btnStyle + '" title="显示/隐藏 Key">👁</button>' +
+        '<span class="ytad-p-keylen" style="color:#888;font-size:12px;white-space:nowrap">' + (prov.apiKey ? prov.apiKey.length + ' 字符' : '') + '</span></div>' +
         '<label style="display:flex;gap:6px;align-items:center;margin-top:9px">' +
         '<input class="ytad-p-enabled" type="checkbox"' + (prov.enabled ? ' checked' : '') + '> 启用这个供应商</label>' +
         '<div class="ytad-p-result" style="color:#9ccc65;margin-top:6px;line-height:1.5"></div></div>';
@@ -343,6 +346,10 @@
           collect(); if (idx >= providers.length - 1) return;
           const t = providers[idx + 1]; providers[idx + 1] = providers[idx]; providers[idx] = t; render();
         };
+        const keyInput = card.querySelector('.ytad-p-key');
+        const keyLen = card.querySelector('.ytad-p-keylen');
+        card.querySelector('.ytad-p-eye').onclick = () => { keyInput.type = keyInput.type === 'password' ? 'text' : 'password'; };
+        keyInput.oninput = () => { const v = keyInput.value.trim(); keyLen.textContent = v ? v.length + ' 字符' : ''; };
         card.querySelector('.ytad-p-test').onclick = async (ev) => {
           collect();
           const prov = providers[idx];
