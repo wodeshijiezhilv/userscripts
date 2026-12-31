@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube 植入广告跳过（LLM 版）
 // @namespace    https://github.com/Warma10032/VideoAdGuard-inspired
-// @version      0.6.1
+// @version      0.6.2
 // @description  打开视频自动分析：读取 YouTube / B站字幕，用大语言模型识别视频内植入/口播广告并自动跳过。支持多供应商故障转移 / 轮询、模型列表拉取、思考模型兼容与可折叠极简悬浮条，API Key 仅保存在本地。
 // @author       wodeshijiezhilv
 // @match        https://www.youtube.com/watch*
@@ -21,7 +21,8 @@
 // @connect      api.bilibili.com
 // @connect      *.hdslb.com
 // @connect      sponsor.ajay.app
-// @connect      www.bsbsb.top
+// @connect      bsb.prts.cc
+// @connect      bsb.mugendaimewtype.com
 // @connect      *
 // @updateURL    https://raw.githubusercontent.com/wodeshijiezhilv/userscripts/main/youtube-adguard-llm.user.js
 // @downloadURL  https://raw.githubusercontent.com/wodeshijiezhilv/userscripts/main/youtube-adguard-llm.user.js
@@ -31,7 +32,7 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '0.6.1';
+  const SCRIPT_VERSION = '0.6.2';
   const DEFAULTS = {
     apiKey: '',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
@@ -1271,9 +1272,10 @@
       submitCid = meta.cid;
     }
     try {
-      const r = await gmRequest({
+      const submitOpts = {
         method: 'POST',
-        url: isBili ? 'https://www.bsbsb.top/api/skipSegments' : 'https://sponsor.ajay.app/api/skipSegments',
+        path: '/api/skipSegments',
+        url: 'https://sponsor.ajay.app/api/skipSegments',
         headers: { 'Content-Type': 'application/json' },
         data: JSON.stringify({
           videoID: submitVideoId,
@@ -1284,7 +1286,8 @@
           segments: todo.map((s) => ({ segment: [s.start, s.end], category: 'sponsor', actionType: 'skip' })),
         }),
         timeout: 30000,
-      });
+      };
+      const r = isBili ? await bsbRequest(submitOpts) : await gmRequest(submitOpts);
       if (r.status === 200) {
         todo.forEach((s) => { s.submitted = true; });
         saveCache();
@@ -2067,14 +2070,32 @@
   }, 400);
 
   // ---------- main flow ----------
+  // Old www.bsbsb.top is retired (nginx 404); current community servers:
+  const BSB_SERVERS = ['https://bsb.prts.cc', 'https://bsb.mugendaimewtype.com'];
+  async function bsbRequest(opts, signal) {
+    let lastErr = null;
+    for (const base of BSB_SERVERS) {
+      try {
+        const r = await gmRequest(Object.assign({}, opts, { url: base + opts.path }), signal);
+        if (r.status === 404 && /<html/i.test(r.responseText || '')) continue; // dead server page
+        return r;
+      } catch (e) {
+        if (e && e.aborted) throw e;
+        lastErr = e;
+      }
+    }
+    if (lastErr) throw lastErr;
+    return { status: 404, responseText: '' };
+  }
+
   // BilibiliSponsorBlock （小电视空降助手） community segments; 404 = none yet.
   async function fetchBiliCommunity(signal) {
     let meta = biliMeta();
     if (!meta) return null;
     try { meta = await biliMetaViaApi(meta, signal); } catch (e) { if (!meta.cid) return null; }
     if (!meta.cid) return null;
-    const r = await gmRequest({
-      url: 'https://www.bsbsb.top/api/skipSegments?videoID=' + encodeURIComponent(meta.bvid) +
+    const r = await bsbRequest({
+      path: '/api/skipSegments?videoID=' + encodeURIComponent(meta.bvid) +
         '&cid=' + encodeURIComponent(meta.cid),
       timeout: 15000,
     }, signal);
