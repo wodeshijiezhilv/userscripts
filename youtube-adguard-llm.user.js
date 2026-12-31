@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube 植入广告跳过（LLM 版）
 // @namespace    https://github.com/Warma10032/VideoAdGuard-inspired
-// @version      0.5.2
+// @version      0.5.3
 // @description  打开视频自动分析：读取 YouTube / B站字幕，用大语言模型（默认智谱 GLM-4.5-Flash 免费模型）识别视频内植入/口播广告并自动跳过。支持多供应商故障转移 / 轮询，API Key 只保存在本地脚本猫存储中。
 // @author       wodeshijiezhilv
 // @match        https://www.youtube.com/watch*
@@ -267,6 +267,12 @@
   ];
   function escAttr(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
 
+  function normalizeBaseUrl(v) {
+    let u = String(v || '').trim().replace(/\/+$/, '');
+    try { const parsed = new URL(u); if (parsed.pathname === '/' || parsed.pathname === '') u += '/v1'; } catch (e) { /* keep as typed */ }
+    return u;
+  }
+
   function openSettings() {
     ensureUi();
     let p = document.getElementById('ytadguard-panel');
@@ -396,7 +402,7 @@
       providers = Array.from(cards).map((card) => ({
         id: card.getAttribute('data-id') || newProviderId(),
         name: card.querySelector('.ytad-p-name').value.trim() || '未命名供应商',
-        baseUrl: card.querySelector('.ytad-p-base').value.trim().replace(/\/+$/, ''),
+        baseUrl: normalizeBaseUrl(card.querySelector('.ytad-p-base').value),
         model: card.querySelector('.ytad-p-model').value.trim(),
         apiKey: card.querySelector('.ytad-p-key').value.trim(),
         enabled: card.querySelector('.ytad-p-enabled').checked,
