@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube 植入广告跳过（LLM 版）
 // @namespace    https://github.com/Warma10032/VideoAdGuard-inspired
-// @version      0.6.0
+// @version      0.6.1
 // @description  打开视频自动分析：读取 YouTube / B站字幕，用大语言模型识别视频内植入/口播广告并自动跳过。支持多供应商故障转移 / 轮询、模型列表拉取、思考模型兼容与可折叠极简悬浮条，API Key 仅保存在本地。
 // @author       wodeshijiezhilv
 // @match        https://www.youtube.com/watch*
@@ -21,6 +21,7 @@
 // @connect      api.bilibili.com
 // @connect      *.hdslb.com
 // @connect      sponsor.ajay.app
+// @connect      www.bsbsb.top
 // @connect      *
 // @updateURL    https://raw.githubusercontent.com/wodeshijiezhilv/userscripts/main/youtube-adguard-llm.user.js
 // @downloadURL  https://raw.githubusercontent.com/wodeshijiezhilv/userscripts/main/youtube-adguard-llm.user.js
@@ -30,7 +31,7 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '0.6.0';
+  const SCRIPT_VERSION = '0.6.1';
   const DEFAULTS = {
     apiKey: '',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
@@ -1257,15 +1258,26 @@
     const todo = segments.filter((s) => !s.disabled && !s.submitted);
     if (!todo.length) { toast('没有待提交的片段（已提交或已禁用的不会重复提交）'); return; }
     const desc = todo.map((s) => fmt(s.start) + '–' + fmt(s.end)).join('、');
-    if (!confirm('把这 ' + todo.length + ' 段（' + desc + '）提交到 SponsorBlock？\n请确认你已看过、时间基本无误。')) return;
+    const libName = isBili ? 'BilibiliSponsorBlock（小电视空降助手）' : 'SponsorBlock';
+    if (!confirm('把这 ' + todo.length + ' 段（' + desc + '）提交到 ' + libName + '？\n请确认你已看过、时间基本无误。')) return;
     const video = getVideoEl();
+    let submitVideoId = currentVideoId;
+    let submitCid;
+    if (isBili) {
+      let meta = biliMeta();
+      try { meta = await biliMetaViaApi(meta); } catch (e) { /* handled below */ }
+      if (!meta || !meta.cid) { toast('拿不到 cid，无法提交到 B站社区库'); return; }
+      submitVideoId = meta.bvid;
+      submitCid = meta.cid;
+    }
     try {
       const r = await gmRequest({
         method: 'POST',
-        url: 'https://sponsor.ajay.app/api/skipSegments',
+        url: isBili ? 'https://www.bsbsb.top/api/skipSegments' : 'https://sponsor.ajay.app/api/skipSegments',
         headers: { 'Content-Type': 'application/json' },
         data: JSON.stringify({
-          videoID: currentVideoId,
+          videoID: submitVideoId,
+          cid: submitCid,
           userID: sbUserId(),
           userAgent: 'youtube-adguard-llm/' + SCRIPT_VERSION,
           videoDuration: video && video.duration ? video.duration : undefined,
@@ -1276,12 +1288,12 @@
       if (r.status === 200) {
         todo.forEach((s) => { s.submitted = true; });
         saveCache();
-        toast('已提交到 SponsorBlock，谢谢你替其他观众标注');
+        toast('已提交到 ' + libName + '，谢谢你替其他观众标注');
         openEditor(true);
       } else if (r.status === 409) {
         todo.forEach((s) => { s.submitted = true; });
         saveCache();
-        toast('SponsorBlock 上已有相同片段，不用重复提交');
+        toast(libName + ' 上已有相同片段，不用重复提交');
         openEditor(true);
       } else {
         toast('提交失败 HTTP ' + r.status + '：' + String(r.responseText || '').slice(0, 120));
@@ -1342,8 +1354,8 @@
       '<div class="ytad-modal-body">' +
       '<div class="ytad-hint" style="margin-bottom:8px">支持 分:秒（如 5:41）或纯秒数。「预览」会跳到目标点前 2 秒并临时暂停自动跳过，保存后恢复生效。</div>' +
       rowsHtml +
-      (!isBili && segments.length
-        ? '<button id="ytad-sb-submit" class="ytad-btn ytad-btn-green" style="width:100%;margin-top:6px;padding:7px">确认无误，提交到 SponsorBlock</button>' +
+      (segments.length
+        ? '<button id="ytad-sb-submit" class="ytad-btn ytad-btn-green" style="width:100%;margin-top:6px;padding:7px">确认无误，提交到 ' + (isBili ? 'B站社区库（小电视空降助手）' : 'SponsorBlock') + '</button>' +
           '<div class="ytad-hint" style="margin-top:5px">提交前请先保存修改并核对起止时间，避免误标影响其他观众。</div>'
         : '') +
       '</div>' +
@@ -2055,6 +2067,38 @@
   }, 400);
 
   // ---------- main flow ----------
+  // BilibiliSponsorBlock （小电视空降助手） community segments; 404 = none yet.
+  async function fetchBiliCommunity(signal) {
+    let meta = biliMeta();
+    if (!meta) return null;
+    try { meta = await biliMetaViaApi(meta, signal); } catch (e) { if (!meta.cid) return null; }
+    if (!meta.cid) return null;
+    const r = await gmRequest({
+      url: 'https://www.bsbsb.top/api/skipSegments?videoID=' + encodeURIComponent(meta.bvid) +
+        '&cid=' + encodeURIComponent(meta.cid),
+      timeout: 15000,
+    }, signal);
+    if (r.status === 404) return [];
+    if (r.status !== 200) return null;
+    let list;
+    try { list = JSON.parse(r.responseText); } catch (e) { return null; }
+    if (!Array.isArray(list)) return null;
+    return list
+      .filter((x) => x && Array.isArray(x.segment) && x.category === 'sponsor' &&
+        (!x.actionType || x.actionType === 'skip') && !(x.votes < 0))
+      .map((x) => ({
+        start: Number(x.segment[0]) || 0,
+        end: Number(x.segment[1]) || 0,
+        confidence: 1,
+        brand: '社区标注',
+        reason: '来自 BilibiliSponsorBlock 社区库',
+        disabled: false,
+        submitted: true,
+      }))
+      .filter((x) => x.end > x.start)
+      .sort((a, b) => a.start - b.start);
+  }
+
   async function analyze(force) {
     const videoId = currentKey();
     if (!videoId) return;
@@ -2085,6 +2129,26 @@
           }
         }
       } catch (e) {}
+    }
+
+    if (isBili && !force) {
+      try {
+        setStatus('查询 B站社区标注中…', true);
+        const community = await fetchBiliCommunity(signal);
+        if (myRunId !== activeRunId || currentKey() !== videoId) return;
+        if (community && community.length) {
+          segments = community;
+          GM_setValue('cache_' + videoId, JSON.stringify({ ts: Date.now(), segments }));
+          setStatus('社区标注 ' + segments.length + ' 段：' +
+            segments.map((x) => fmt(x.start) + '–' + fmt(x.end)).join('、'));
+          drawMarkers();
+          updateBadge();
+          return;
+        }
+      } catch (e) {
+        if (e && e.aborted) return;
+        // community lookup is best-effort; fall through to LLM
+      }
     }
 
     if (!getEnabledProviders().length) {
