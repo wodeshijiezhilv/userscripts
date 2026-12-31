@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube 植入广告跳过（LLM 版）
 // @namespace    https://github.com/Warma10032/VideoAdGuard-inspired
-// @version      0.5.3
+// @version      0.5.4
 // @description  打开视频自动分析：读取 YouTube / B站字幕，用大语言模型（默认智谱 GLM-4.5-Flash 免费模型）识别视频内植入/口播广告并自动跳过。支持多供应商故障转移 / 轮询，API Key 只保存在本地脚本猫存储中。
 // @author       wodeshijiezhilv
 // @match        https://www.youtube.com/watch*
@@ -364,7 +364,7 @@
           ev.target.disabled = true; out.style.color = '#bbb'; out.textContent = '测试中…';
           const t0 = Date.now();
           try {
-            await callProviderChat(prov, [{ role: 'user', content: '只回复 OK' }], 16);
+            await callProviderChat(prov, [{ role: 'user', content: '只回复 OK' }], 1024);
             out.style.color = '#9ccc65';
             out.textContent = '✓ 可用，耗时 ' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒';
           } catch (e) {
@@ -913,9 +913,12 @@
     try { data = JSON.parse(r.responseText); } catch (e) {
       throw providerError(providerLabel(prov) + ' 返回的不是 JSON', 0, 0);
     }
-    const content = data.choices && data.choices[0] && data.choices[0].message &&
-      data.choices[0].message.content;
-    if (!content) throw providerError(providerLabel(prov) + ' 返回为空', 0, 0);
+    const msg0 = data.choices && data.choices[0] && data.choices[0].message;
+    const content = msg0 && msg0.content;
+    if (!content) {
+      const reasoning = msg0 && (msg0.reasoning_content || msg0.reasoning);
+      throw providerError(providerLabel(prov) + (reasoning ? ' 只返回了思考内容（推理模型 max_tokens 不够或未输出正文）' : ' 返回为空'), 0, 0);
+    }
     return content;
   }
 
