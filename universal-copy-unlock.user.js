@@ -1,13 +1,15 @@
 // ==UserScript==
 // @name         万能复制解锁（全站）
 // @namespace    https://github.com/wodeshijiezhilv/userscripts
-// @version      0.1.3
+// @version      0.1.4
 // @description  所有网站解除禁止选中、禁止复制、禁止右键菜单等限制。Alt+Shift+C 开关，Alt+Shift+X 强力模式。无远程规则、无数据收集。
 // @author       wodeshijiezhilv
 // @match        *://*/*
 // @exclude      *://localhost/*
 // @exclude      *://127.0.0.1/*
 // @exclude      *://*.altare.global/*
+// @exclude      *://vscode.dev/*
+// @exclude      *://*.github.dev/*
 // @run-at       document-start
 // @grant        GM_setValue
 // @grant        GM_getValue
@@ -20,9 +22,17 @@
 (function () {
   'use strict';
 
+  // Own apps and cloud IDEs have their own context menus; copy-unlock only breaks them there.
+  const host = location.hostname;
+  const isOwnAppOrCloudIde =
+    host === 'localhost' || host === '127.0.0.1' ||
+    /(^|\.)altare\.global$/.test(host) ||
+    /(^|[.-])dsw-gateway([.-]|$)/.test(host) ||
+    host === 'vscode.dev' || /(^|\.)github\.dev$/.test(host);
+  if (isOwnAppOrCloudIde) return;
+
   let enabled = GM_getValue('enabled', true);
   let strong = GM_getValue('strong', false);
-  const host = location.hostname;
   const isVideoSite = /(^|\.)(youtube\.com|bilibili\.com)$/.test(host);
 
   // ---------- CSS: force text selectable ----------
